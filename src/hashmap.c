@@ -78,7 +78,7 @@ void* hashmap_set_alt(HashMap *h, const char *key, void * value) {
     return __hashmap_set(h, key, value, 0);
 }
 
-void* hashmap_get(HashMap *h, const char *key) {
+void* hashmap_get(const HashMap *h, const char *key) {
     uint64_t i, hash = h->hash_function(key);
     int e;
     i = hash % h->number_nodes;
