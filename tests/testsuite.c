@@ -399,8 +399,6 @@ MU_TEST_SUITE(test_suite) {
 
 
 int main() {
-    // we want to ignore stderr print statements
-    freopen("/dev/null", "w", stderr);
 
     MU_RUN_SUITE(test_suite);
     MU_REPORT();
