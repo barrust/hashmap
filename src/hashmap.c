@@ -10,7 +10,7 @@
 *******************************************************************************/
 #include <stdlib.h>         /* malloc, etc */
 #include <stdio.h>          /* printf */
-#include <string.h>         /* strncmp */
+#include <string.h>         /* strcmp, strlen, memcpy */
 #include "hashmap.h"
 
 
@@ -59,8 +59,7 @@ void hashmap_destroy(HashMap *h) {
 void hashmap_clear(HashMap *h) {
     uint64_t i;
     for (i = 0; i < h->number_nodes; ++i) {
-        if (h->nodes[i] != NULL) {
-            free(h->nodes[i]->key);
+        if (h->nodes[i] != NULL) {  /* the key is part of the node's allocation */
             if (h->nodes[i]->mallocd == 0) {
                 free(h->nodes[i]->value);
             }
@@ -91,8 +90,7 @@ void* hashmap_remove(HashMap *h, const char *key) {
     i = hash % h->number_nodes;
     int e;
     void* ret = __get_node(h, key, hash, &i, &e);
-    if (ret != NULL) {
-        free(h->nodes[i]->key);
+    if (ret != NULL) {  /* the key is part of the node's allocation */
         if (h->nodes[i]->mallocd == 0) {
             free(h->nodes[i]->value);
             ret = NULL;
@@ -198,10 +196,10 @@ double* hashmap_set_double(HashMap *h, const char *key, const double value) {
 ***        PRIVATE FUNCTIONS
 *******************************************************************************/
 static uint64_t default_hash(const char *key) { // FNV-1a hash (http://www.isthe.com/chongo/tech/comp/fnv/)
-    int i, len = strlen(key);
     uint64_t h = 14695981039346656037ULL; // FNV_OFFSET 64 bit
-    for (i = 0; i < len; ++i){
-        h = h ^ (unsigned char) key[i];
+    const unsigned char *c;
+    for (c = (const unsigned char*)key; *c != '\0'; ++c) {  // one pass, no strlen
+        h = h ^ *c;
         h = h * 1099511628211ULL; // FNV_PRIME 64 bit
     }
     return h;
@@ -249,11 +247,10 @@ static void __relayout_after_remove(HashMap *h, uint64_t index) {
 static void* __get_node(const HashMap *h, const char *key, uint64_t hash, uint64_t *i, int *error) {
     *error = 0; // no errors
     uint64_t idx = *i = hash % h->number_nodes;
-    size_t len = strlen(key);
     while (1) {
         if (h->nodes[*i] == NULL) { //not found
             return NULL;
-        } else if (h->nodes[*i]->hash == hash && len == strlen(h->nodes[*i]->key) && strncmp(key, h->nodes[*i]->key, len) == 0) {
+        } else if (h->nodes[*i]->hash == hash && strcmp(key, h->nodes[*i]->key) == 0) {  // one pass over the key
             return  h->nodes[*i]->value;
         } else {
             // lets see if we need to continue or if we have already gone all the way around
@@ -307,16 +304,14 @@ static void* __hashmap_set(HashMap *h, const char *key, void *value, short mallo
 }
 
 static int __assign_node(HashMap *h, const char *key, void *value, short mallocd, uint64_t i, uint64_t hash) {
+    /* one allocation: the key is stored (NUL-terminated) right after the node,
+       halving allocations and keeping the key next to the node in memory */
     size_t len = strlen(key);
-    hashmap_node* node = (hashmap_node*)malloc(sizeof(hashmap_node));
+    hashmap_node* node = (hashmap_node*)malloc(sizeof(hashmap_node) + len + 1);
     if (node == NULL)
         return HASHMAP_FAILURE;
-    node->key = (char*)calloc(len + 1, sizeof(char));
-    if (node->key == NULL) {
-        free(node);
-        return HASHMAP_FAILURE;
-    }
-    memcpy(node->key, key, len);
+    node->key = (char*)(node + 1);
+    memcpy(node->key, key, len + 1);
     node->value = value;
     node->hash = hash;
     node->mallocd = mallocd;
