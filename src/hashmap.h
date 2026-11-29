@@ -40,6 +40,14 @@ extern "C" {
 
 typedef uint64_t (*hashmap_hash_function) (const char *key);
 
+/*  Thread safety: the hashmap does no locking. hashmap_get, hashmap_keys,
+    hashmap_number_keys, hashmap_get_fullness and hashmap_stats only read the
+    hashmap and may be called from several threads at once, as long as no
+    thread is changing that hashmap. Every other function changes it (setting
+    may grow the table, removing moves nodes), so while one runs on a hashmap
+    no other thread may use that hashmap, even to read. Different hashmaps are
+    independent. See README "Thread safety". */
+
 /*******************************************************************************
 ***    Data structures
 *******************************************************************************/
