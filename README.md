@@ -54,7 +54,7 @@ ensure that each thread has controlled access to the hashmap. For **OpenMP**
 code, the following should suffice.
 
 ``` c
-#include "set.h"
+#include "hashmap.h"
 #include <omp.h>
 
 int main(int argc, char** argv) {
@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
 
         #pragma omp critical (hashmap_set_lock)
         {
-            hashmap_add_int(&h, key, i);
+            hashmap_set_int(&h, key, i);
         }
     }
     hashmap_destroy(&h);

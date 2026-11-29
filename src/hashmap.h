@@ -19,10 +19,7 @@ extern "C" {
 #endif
 
 #include <inttypes.h>       /* PRIu64 */
-
-#ifdef __APPLE__
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
+#include <stddef.h>         /* NULL, size_t */
 
 /* https://gcc.gnu.org/onlinedocs/gcc/Alternate-Keywords.html#Alternate-Keywords */
 #ifndef __GNUC__
@@ -61,7 +58,8 @@ typedef struct hashmap {
 } HashMap;
 
 
-/* initialize the hashmap using the provided hashing function */
+/* initialize the hashmap using the provided hashing function (num_els of 0 is
+   treated as 1) */
 int hashmap_init_alt(HashMap *h,  uint64_t num_els, hashmap_hash_function hash_function);
 static __inline__ int hashmap_init(HashMap *h) {
     return hashmap_init_alt(h, 1024, NULL);
@@ -95,7 +93,8 @@ void* hashmap_get(HashMap *h, const char *key);
     TODO: Add a int flag to signal if NULL is b/c it was freed or not present */
 void* hashmap_remove(HashMap *h, const char *key);
 
-/*  Returns an array of all keys in the hashmap.
+/*  Returns an array of all keys in the hashmap (NULL if memory can't be
+    allocated).
     NOTE: It is up to the caller to free the array returned. */
 char** hashmap_keys(const HashMap *h);
 

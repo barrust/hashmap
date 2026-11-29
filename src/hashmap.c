@@ -23,20 +23,22 @@
 static uint64_t default_hash(const char *key);
 static inline float __get_fullness(const HashMap *h);
 static inline int __calc_big_o(uint64_t num_nodes, uint64_t i, uint64_t idx);
-static int   __allocate_hashmap(HashMap *h, uint64_t num_els);
-static int   __relayout_nodes(HashMap *h, uint64_t loc, short end_on_null);
-static void* __get_node(HashMap *h, const char *key, uint64_t hash, uint64_t *i, int *error);
-static void  __assign_node(HashMap *h, const char *key, void *value, short mallocd, uint64_t i, uint64_t hash);
+static int   __grow(HashMap *h);
+static void  __relayout_after_remove(HashMap *h, uint64_t index);
+static void* __get_node(const HashMap *h, const char *key, uint64_t hash, uint64_t *i, int *error);
+static int   __assign_node(HashMap *h, const char *key, void *value, short mallocd, uint64_t i, uint64_t hash);
+static int   __hashmap_store(HashMap *h, const char *key, void *value, short mallocd, void **ret);
 static void* __hashmap_set(HashMap *h, const char *key, void *value, short mallocd);
 static void  __calc_stats(const HashMap *h, uint64_t *worst_case, uint64_t *max_big_o, float *avg_big_o, float *avg_used_big_o, unsigned int *hash, unsigned int *idx);
-static void __merge_sort(uint64_t *arr, uint64_t length);
-static void __m_sort_merge(uint64_t *arr, uint64_t length, uint64_t mid);
+static int   __cmp_uint64(const void *a, const void *b);
 
 /*******************************************************************************
 ***        FUNCTION DEFINITIONS
 *******************************************************************************/
 
 int hashmap_init_alt(HashMap *h,  uint64_t num_els, hashmap_hash_function hash_function) {
+    if (num_els == 0)
+        num_els = 1;  /* 0 slots would divide by zero on the first operation */
     h->nodes = (hashmap_node**)calloc(num_els, sizeof(hashmap_node*));
     if (h->nodes == NULL) {return HASHMAP_FAILURE;}
     h->number_nodes = num_els;
@@ -48,6 +50,8 @@ int hashmap_init_alt(HashMap *h,  uint64_t num_els, hashmap_hash_function hash_f
 void hashmap_destroy(HashMap *h) {
     hashmap_clear(h);
     free(h->nodes);
+    h->nodes = NULL;
+    h->number_nodes = 0;
     h->used_nodes = 0;
     h->hash_function = NULL;
 }
@@ -96,7 +100,7 @@ void* hashmap_remove(HashMap *h, const char *key) {
         free(h->nodes[i]);
         h->nodes[i] = NULL;
         h->used_nodes--;
-        __relayout_nodes(h, i, 0);
+        __relayout_after_remove(h, i);
     }
     return ret;
 }
@@ -130,12 +134,20 @@ void hashmap_stats(const HashMap *h) {
 }
 
 char** hashmap_keys(const HashMap *h) {
-    char** keys = (char**)calloc(h->used_nodes, sizeof(char*));
+    char** keys = (char**)calloc(h->used_nodes + 1, sizeof(char*));  /* +1: never a 0-byte allocation */
+    if (keys == NULL)
+        return NULL;
     uint64_t i, j = 0;
     for (i = 0; i < h->number_nodes; ++i) {
         if (h->nodes[i] != NULL) {
-            int len = strlen(h->nodes[i]->key);
+            size_t len = strlen(h->nodes[i]->key);
             keys[j] = (char*)calloc(len + 1, sizeof(char));
+            if (keys[j] == NULL) {  /* out of memory: free what was copied */
+                while (j > 0)
+                    free(keys[--j]);
+                free(keys);
+                return NULL;
+            }
             memcpy(keys[j], h->nodes[i]->key, len);
             ++j;
         }
@@ -147,35 +159,39 @@ char** hashmap_keys(const HashMap *h) {
 ***        UTILITY INSERTS
 *******************************************************************************/
 
+/*  Store a library-allocated copy of a value (freed by the hashmap); returns
+    the copy, or NULL (freeing the copy) if it can't be stored */
+static void* __set_copy(HashMap *h, const char *key, const void *value, size_t size) {
+    void *ptr = malloc(size);
+    if (ptr == NULL)
+        return NULL;
+    memcpy(ptr, value, size);
+    void *ret;
+    if (__hashmap_store(h, key, ptr, 0, &ret) != HASHMAP_SUCCESS) {
+        free(ptr);
+        return NULL;
+    }
+    return ptr;
+}
+
 int* hashmap_set_int(HashMap *h, const char *key, const int value) {
-    int *ptr = (int*)malloc(sizeof(int));
-    *ptr = value;
-    return (int*)__hashmap_set(h, key, (void*)ptr, 0);
+    return (int*)__set_copy(h, key, &value, sizeof(value));
 }
 
 long* hashmap_set_long(HashMap *h, const char *key, const long value) {
-    long *ptr = (long*)malloc(sizeof(long));
-    *ptr = value;
-    return (long*)__hashmap_set(h, key, (void*)ptr, 0);
+    return (long*)__set_copy(h, key, &value, sizeof(value));
 }
 
 char* hashmap_set_string(HashMap *h, const char *key, const char *value) {
-    int len = strlen(value);
-    char *ptr = (char*)calloc(len + 1, sizeof(char));
-    memcpy(ptr, value, len);
-    return (char*)__hashmap_set(h, key, (void*)ptr, 0);
+    return (char*)__set_copy(h, key, value, strlen(value) + 1);
 }
 
 float* hashmap_set_float(HashMap *h, const char *key, const float value) {
-    float *ptr = (float*)malloc(sizeof(float));
-    *ptr = value;
-    return (float*)__hashmap_set(h, key, (void*)ptr, 0);
+    return (float*)__set_copy(h, key, &value, sizeof(value));
 }
 
 double* hashmap_set_double(HashMap *h, const char *key, const double value) {
-    double *ptr = (double*)malloc(sizeof(double));
-    *ptr = value;
-    return (double*)__hashmap_set(h, key, ptr, 0);
+    return (double*)__set_copy(h, key, &value, sizeof(value));
 }
 
 /*******************************************************************************
@@ -191,46 +207,46 @@ static uint64_t default_hash(const char *key) { // FNV-1a hash (http://www.isthe
     return h;
 }
 
-static int  __allocate_hashmap(HashMap *h, uint64_t num_els) {
-    hashmap_node** tmp = (hashmap_node**)realloc(h->nodes, num_els * sizeof(hashmap_node*));
-    if (tmp == NULL) {return HASHMAP_FAILURE;}
-    h->nodes = tmp;
-    uint64_t orig_num_els = h->number_nodes;
-    for (uint64_t i = orig_num_els; i < num_els; ++i) {
-        h->nodes[i] = NULL;
+/*  Double the table: build the new array and move each node's pointer into
+    its slot there. On allocation failure the hashmap is left unchanged. */
+static int __grow(HashMap *h) {
+    uint64_t num_els = h->number_nodes * 2;
+    hashmap_node** nodes = (hashmap_node**)calloc(num_els, sizeof(hashmap_node*));
+    if (nodes == NULL)
+        return HASHMAP_FAILURE;
+    uint64_t i;
+    for (i = 0; i < h->number_nodes; ++i) {
+        hashmap_node* node = h->nodes[i];
+        if (node == NULL)
+            continue;
+        uint64_t idx = node->hash % num_els;
+        while (nodes[idx] != NULL)  // keys are unique, so just find the first open slot
+            idx = (idx + 1 == num_els) ? 0 : idx + 1;
+        nodes[idx] = node;
     }
+    free(h->nodes);
+    h->nodes = nodes;
     h->number_nodes = num_els;
-    int q = 0;
-    // TODO: The math to see if this ever needs to be done more than once
-    while (q == 0) {
-        q = __relayout_nodes(h, 0, 1);
-    }
     return HASHMAP_SUCCESS;
 }
 
-static int __relayout_nodes(HashMap *h, uint64_t loc, short end_on_null) {
-    int moved_one = 1;
-    uint64_t i;
-    for (i = loc; i < h->number_nodes; ++i) {
-        if(h->nodes[i] != NULL) {
-            uint64_t id;
-            int error;
-            // ignore the return since we do not need it
-            __get_node(h, h->nodes[i]->key, h->nodes[i]->hash, &id, &error);
-
-            if (id != i) {
-                moved_one = 0;
-                h->nodes[id] = h->nodes[i];
-                h->nodes[i] = NULL;
-            }
-        } else if (end_on_null == 0 && i != loc) {
-            break;
-        }
+/*  After the node at `index` was removed, re-place each following node in the
+    same probe run (up to the next empty slot, wrapping around the end of the
+    table) so lookups that probed past `index` still find them. */
+static void __relayout_after_remove(HashMap *h, uint64_t index) {
+    uint64_t i = (index + 1 == h->number_nodes) ? 0 : index + 1;
+    while (h->nodes[i] != NULL) {
+        hashmap_node* node = h->nodes[i];
+        h->nodes[i] = NULL;
+        uint64_t idx;
+        int error;
+        __get_node(h, node->key, node->hash, &idx, &error);  // first open slot for it
+        h->nodes[idx] = node;
+        i = (i + 1 == h->number_nodes) ? 0 : i + 1;
     }
-    return moved_one;
 }
 
-static void* __get_node(HashMap *h, const char *key, uint64_t hash, uint64_t *i, int *error) {
+static void* __get_node(const HashMap *h, const char *key, uint64_t hash, uint64_t *i, int *error) {
     *error = 0; // no errors
     uint64_t idx = *i = hash % h->number_nodes;
     size_t len = strlen(key);
@@ -250,44 +266,63 @@ static void* __get_node(HashMap *h, const char *key, uint64_t hash, uint64_t *i,
     }
 }
 
-static void* __hashmap_set(HashMap *h, const char *key, void *value, short mallocd) {
-    // check to see if we need to expand the hashmap
-    if (__get_fullness(h) >= MAX_FULLNESS_PERCENT) {
-        uint64_t num_nodes = h->number_nodes;
-        __allocate_hashmap(h, num_nodes * 2);
-    }
-    // get the hash value
-    uint64_t hash = h->hash_function(key);  // TODO: move out of this function to better parallelize
+/*  Insert or update `key`. Returns HASHMAP_SUCCESS / HASHMAP_FAILURE; on
+    success *ret is what hashmap_set returns: the replaced value if it was
+    caller-owned (so the caller can free it), otherwise the new value. */
+static int __hashmap_store(HashMap *h, const char *key, void *value, short mallocd, void **ret) {
+    // check to see if we need to expand the hashmap; if growing fails, keep
+    // going: the insert still works until the table is actually full
+    if (__get_fullness(h) >= MAX_FULLNESS_PERCENT)
+        __grow(h);
+    uint64_t hash = h->hash_function(key);
     uint64_t i;
     int error;
-    const void * tmp = __get_node(h, key, hash, &i, &error);
-    if (tmp == NULL && error == -1) {
+    __get_node(h, key, hash, &i, &error);
+    if (error == -1) {
         fprintf(stderr, "Error: Unable to insert due to the hashmap being full\n");
-        return NULL;
-    } else  if (tmp != NULL) {
-        if (h->nodes[i]->mallocd != 0) {
-            void* v = h->nodes[i]->value;
-            h->nodes[i]->value = value;
-            return v;
-        } else {
-            free(h->nodes[i]->value);
-            h->nodes[i]->value = value;
-        }
-    } else {
-        __assign_node(h, key, value, mallocd, i, hash);
+        return HASHMAP_FAILURE;
     }
-    return value;
+    if (h->nodes[i] != NULL) {  // update an existing key
+        hashmap_node* node = h->nodes[i];
+        *ret = value;
+        if (node->mallocd != 0)
+            *ret = node->value;         // caller-owned: hand the old value back
+        else if (node->value != value)
+            free(node->value);          // library-owned: free it (unless it's being set again)
+        node->value = value;
+        node->mallocd = mallocd;        // the new value decides who frees it
+        return HASHMAP_SUCCESS;
+    }
+    if (__assign_node(h, key, value, mallocd, i, hash) != HASHMAP_SUCCESS)
+        return HASHMAP_FAILURE;
+    *ret = value;
+    return HASHMAP_SUCCESS;
 }
 
-static void  __assign_node(HashMap *h, const char *key, void *value, short mallocd, uint64_t i, uint64_t hash) {
-    int len = strlen(key);
-    h->nodes[i] = (hashmap_node*)malloc(sizeof(hashmap_node));
-    h->nodes[i]->key = (char*)calloc(len + 1, sizeof(char));
-    memcpy(h->nodes[i]->key, key, len);
-    h->nodes[i]->value = value;
-    h->nodes[i]->hash = hash;
-    h->nodes[i]->mallocd = mallocd;
+static void* __hashmap_set(HashMap *h, const char *key, void *value, short mallocd) {
+    void *ret;
+    if (__hashmap_store(h, key, value, mallocd, &ret) != HASHMAP_SUCCESS)
+        return NULL;
+    return ret;
+}
+
+static int __assign_node(HashMap *h, const char *key, void *value, short mallocd, uint64_t i, uint64_t hash) {
+    size_t len = strlen(key);
+    hashmap_node* node = (hashmap_node*)malloc(sizeof(hashmap_node));
+    if (node == NULL)
+        return HASHMAP_FAILURE;
+    node->key = (char*)calloc(len + 1, sizeof(char));
+    if (node->key == NULL) {
+        free(node);
+        return HASHMAP_FAILURE;
+    }
+    memcpy(node->key, key, len);
+    node->value = value;
+    node->hash = hash;
+    node->mallocd = mallocd;
+    h->nodes[i] = node;
     ++h->used_nodes;
+    return HASHMAP_SUCCESS;
 }
 
 static inline float __get_fullness(const HashMap *h) {
@@ -301,6 +336,7 @@ static void __calc_stats(const HashMap *h, uint64_t *worst_case, uint64_t *max_b
         uint64_t j = 0, cur = 0;
         uint64_t *hashes = (uint64_t*)calloc(h->used_nodes, sizeof(uint64_t));
         uint64_t *idxs = (uint64_t*)calloc(h->used_nodes, sizeof(uint64_t));
+        int have_arrays = hashes != NULL && idxs != NULL;  /* else skip collision counts */
         for (uint64_t i = 0; i < h->number_nodes; ++i) {
             if (h->nodes[i] != NULL) {
                 ++cur;
@@ -311,8 +347,10 @@ static void __calc_stats(const HashMap *h, uint64_t *worst_case, uint64_t *max_b
                 if (O > max) {
                     max = O;
                 }
-                hashes[j] = h->nodes[i]->hash;
-                idxs[j] = _idx;
+                if (have_arrays) {
+                    hashes[j] = h->nodes[i]->hash;
+                    idxs[j] = _idx;
+                }
                 ++j;
             } else {
                 sum += 1;
@@ -321,12 +359,12 @@ static void __calc_stats(const HashMap *h, uint64_t *worst_case, uint64_t *max_b
             }
         }
 
-        // sort the results
-        __merge_sort(hashes, h->used_nodes);
-        __merge_sort(idxs, h->used_nodes);
-
-        // then do some maths to see if there are actual collisions
-        for (uint64_t i = 0; i < h->used_nodes - 1; ++i) {
+        // sort the results, then do some maths to see if there are actual collisions
+        if (have_arrays) {
+            qsort(hashes, h->used_nodes, sizeof(uint64_t), __cmp_uint64);
+            qsort(idxs, h->used_nodes, sizeof(uint64_t), __cmp_uint64);
+        }
+        for (uint64_t i = 0; have_arrays && i < h->used_nodes - 1; ++i) {
             if(hashes[i] == hashes[i + 1]) {
                 ++hash_col;
             }
@@ -355,33 +393,7 @@ static inline int __calc_big_o(uint64_t num_nodes, uint64_t i, uint64_t idx) {
     return (i < idx) ? i + num_nodes - idx + 1 : 1 + i - idx;
 }
 
-static void __merge_sort(uint64_t *arr, uint64_t length) {
-    if (length < 2) {
-        return;
-    }
-    uint64_t mid = length / 2;
-    __merge_sort(arr, mid);
-    __merge_sort(arr + mid, length - mid);
-    __m_sort_merge(arr, length, mid);
-}
-
-
-static void __m_sort_merge(uint64_t *arr, uint64_t length, uint64_t mid) {
-    uint64_t *tmp = (uint64_t*)malloc((length) * sizeof(uint64_t));
-    uint64_t l = 0, r = mid, i = 0;
-    while(l < mid && r < length) { // sort until one half is empty
-        tmp[i++] = (arr[l] > arr[r]) ? arr[r++] : arr[l++];
-    }
-    // move the rest of the remaining array to tmp
-    while (l < mid) {
-        tmp[i++] = arr[l++];
-    }
-    while (r < length) {
-        tmp[i++] = arr[r++];
-    }
-    // move it over
-    for (i = 0; i < length; ++i) {
-        arr[i] = tmp[i];
-    }
-    free(tmp);
+static int __cmp_uint64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b;
+    return (x > y) - (x < y);
 }
