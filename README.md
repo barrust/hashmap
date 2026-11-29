@@ -84,6 +84,13 @@ node location doesn't change.
 ## Required Compile Flags:
 None
 
+## Development
+
+* `make test` builds the test suite and `make runtests` runs it
+* `make sanitize` builds the tests with AddressSanitizer and UndefinedBehaviorSanitizer (then `make runtests`)
+* `make test-alloc` runs the allocation-failure tests: every allocation the library makes is made to fail in turn, under the sanitizers
+* `make check-headers` checks that the public header compiles on its own
+* `make bench` builds and runs the benchmarks in `./benchmarks`
+
 ### Future Enhancements:
 * Allow for sorting from the `hashmap_keys` function
-* Prove if relaying out nodes needs to do more than 1 loop

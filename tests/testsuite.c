@@ -444,6 +444,17 @@ MU_TEST(test_destroy_twice) {
     mu_assert_int_eq(0, t.number_nodes);
 }
 
+MU_TEST(test_remove_null_value) {
+    /* remove used to treat a NULL value as "not present", so the key stayed */
+    hashmap_set(&h, "k", NULL);
+    mu_assert_int_eq(1, h.used_nodes);
+    mu_assert(hashmap_remove(&h, "k") == NULL, "returns the NULL value");
+    mu_assert_int_eq(0, h.used_nodes);
+    hashmap_set_int(&h, "k", 3);  /* re-adding makes a single new entry */
+    mu_assert_int_eq(1, h.used_nodes);
+    mu_assert_int_eq(3, *(int*)hashmap_get(&h, "k"));
+}
+
 MU_TEST(test_random_set_remove_with_collisions) {
     /* long, wrapping probe runs on a small table, checked against a model */
     HashMap t;
@@ -524,6 +535,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_overwrite_caller_pointer_with_library_value);
     MU_RUN_TEST(test_set_same_pointer_twice);
     MU_RUN_TEST(test_destroy_twice);
+    MU_RUN_TEST(test_remove_null_value);
     MU_RUN_TEST(test_random_set_remove_with_collisions);
 }
 
