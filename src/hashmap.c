@@ -90,7 +90,7 @@ void* hashmap_remove(HashMap *h, const char *key) {
     i = hash % h->number_nodes;
     int e;
     void* ret = __get_node(h, key, hash, &i, &e);
-    if (ret != NULL) {  /* the key is part of the node's allocation */
+    if (e == 0 && h->nodes[i] != NULL) {  /* found, even if its value is NULL */
         if (h->nodes[i]->mallocd == 0) {
             free(h->nodes[i]->value);
             ret = NULL;
