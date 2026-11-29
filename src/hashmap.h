@@ -84,7 +84,7 @@ void* hashmap_set(HashMap *h, const char *key, void *value);
 void* hashmap_set_alt(HashMap *h, const char *key, void * value);
 
 /* Returns the pointer to the value of the found key, or NULL if not found */
-void* hashmap_get(HashMap *h, const char *key);
+void* hashmap_get(const HashMap *h, const char *key);
 
 /*  Removes a key from the hashmap. NULL will be returned if it is not present.
     If it is designated to be cleaned up, the memory will be free'd and NULL
