@@ -14,9 +14,12 @@
 
 
 #if defined (_OPENMP)
-#define PARRALLEL_FOR _Pragma ("omp parallel for private(i)")
+#define PARRALLEL_FOR _Pragma ("omp parallel for private(i) reduction(|:res)")
+/* inserts and removals may move nodes: guard them (see README "Thread safety") */
+#define HASHMAP_LOCKED _Pragma ("omp critical (hashmap_lock)")
 #else
 #define PARRALLEL_FOR
+#define HASHMAP_LOCKED
 #endif
 
 
@@ -33,7 +36,7 @@ void success_or_failure(int res);
 
 
 
-int main() {
+int main(void) {
     printf("Testing Hashmap version %s\n\n", hashmap_get_version());
 
     int num_els = 500000; //8000000;
@@ -57,7 +60,9 @@ int main() {
     for(i = 0; i < num_els; i++) {
         char key[KEY_LEN] = {0};
         sprintf(key, "%d", i);
-        int *v = hashmap_set_int(&h, key, i * 3);
+        int *v;
+        HASHMAP_LOCKED
+        v = hashmap_set_int(&h, key, i * 3);
         if (v == NULL) {
             res = -1;
         }
@@ -89,7 +94,7 @@ int main() {
         char key[KEY_LEN] = {0};
         sprintf(key, "%d", i);
         int* v = (int*)hashmap_get(&h, key);
-        if (v == NULL && *v == 3 * i) {
+        if (v == NULL || *v != 3 * i) {
             res = -1;
         }
     }
@@ -152,6 +157,7 @@ int main() {
     for(i = 0; i <= num_els; i += 500) { // lets remove 5 keys
         char str[KEY_LEN] = {0};
         sprintf(str, "%d", i);
+        HASHMAP_LOCKED
         hashmap_remove(&h, str);
     }
     success_or_failure(0);
