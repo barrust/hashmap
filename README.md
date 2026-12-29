@@ -2,8 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![GitHub release](https://img.shields.io/github/v/release/barrust/hashmap.svg)](https://github.com/barrust/hashmap/releases)
-[![C/C++ CI](https://github.com/barrust/hashmap/workflows/C/C++%20CI/badge.svg?branch=master)](https://github.com/barrust/hashmap/actions)
-[![codecov](https://codecov.io/gh/barrust/hashmap/branch/master/graph/badge.svg)](https://codecov.io/gh/barrust/hashmap)
+[![C/C++ CI](https://github.com/barrust/hashmap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/barrust/hashmap/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/barrust/hashmap/branch/main/graph/badge.svg)](https://codecov.io/gh/barrust/hashmap)
 
 Hashmap implementation written in **C**
 
